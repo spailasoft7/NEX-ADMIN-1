@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Nexus Admin Dashboard</title>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-app.js";
+import { getAuth, signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js";
+import { getDatabase, ref, get, push, set, remove } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-database.js";
+
+// Firebase configuration
+const firebaseConfig = {
+  apiKey: "AIzaSyB2W3EXVtH7Q8_5_4iIV0ch3ZCOFqHbR0A",
+  authDomain: "nexus-dfac0.firebaseapp.com",
+  databaseURL: "https://nexus-dfac0-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "nexus-dfac0",
+  storageBucket: "nexus-dfac0.firebasestorage.app",
+  messagingSenderId: "376389365493",
+  appId: "1:376389365493:web:f4ad1a68abbb635b095fbc",
+  measurementId: "G-2639RGE73C"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth();
+const db = getDatabase();
+let currentUserUID = null;
+
+// Google Login
+const googleProvider = new GoogleAuthProvider();
+window.googleLogin = () => {
+  signInWithPopup(auth, googleProvider)
+  .then(result => {
+    currentUserUID = result.user.uid;
+    checkAdminRole();
+  })
+  .catch(err => alert("Google Login failed: " + err.message));
+}
+
+// Manual Email Login
+window.manualLogin = () => {
+  const email = document.getElementById('adminEmail').value;
+  const password = document.getElementById('adminPassword').value;
+  if(!email || !password){
+    alert("Email and password required.");
+    return;
+  }
+  signInWithEmailAndPassword(auth, email, password)
+    .then(userCredential => {
+      currentUserUID = userCredential.user.uid;
+      checkAdminRole();
+    })
+    .catch(err => alert("Login failed: " + err.message));
+}
+
+// Logout
+window.adminLogout = () => {
+  signOut(auth).then(() => location.reload());
+}
+
+// Check role
+function checkAdminRole(){
+  get(ref(db, 'users/' + currentUserUID))
+    .then(snapshot => {
+      if(snapshot.exists() && snapshot.val().role === 'admin'){
+        document.getElementById('login-section').style.display = 'none';
+        document.getElementById('admin-section').style.display = 'block';
+        loadPendingApps();
+      } else {
+        alert("Access denied! You are not an admin.");
+        signOut(auth);
+      }
+    })
+}
+
+// Load pending apps
+function loadPendingApps(){
+  const container = document.getElementById('pending-apps');
+  container.innerHTML = '';
+  get(ref(db, 'apps')).then(snapshot => {
+    snapshot.forEach(childSnap => {
+      const app = childSnap.val();
+      const key = childSnap.key;
+      if(!app.approved){
+        const div = document.createElement('div');
+        div.className = 'app-card';
+        div.innerHTML = `
+          <img src="${app.iconURL}" class="icon">
+          <div class="app-info">
+            <strong>${app.appName}</strong>
+            <p>${app.description.substring(0,100)}...</p>
+            <p>Developer UID: ${app.developerUID}</p>
+            <p>App link: <a href="${app.appLink}" target="_blank">Link</a></p>
+            <p>Uploaded: ${new Date(app.timestamp || Date.now()).toLocaleString()}</p>
+            <button onclick="approveApp('${key}','${app.developerUID}')">Approve</button>
+            <button onclick="rejectApp('${key}','${app.developerUID}','${app.appName}')">Reject</button>
+          </div>
+        `;
+        container.appendChild(div);
+      }
+    });
+  });
+}
+
+// Approve app
+window.approveApp = (appKey, developerUID) => {
+  set(ref(db, 'apps/' + appKey + '/approved'), true)
+    .then(() => {
+      sendMessage(developerUID, "Your app has been approved and published!");
+      loadPendingApps();
+    });
+}
+
+// Reject app
+window.rejectApp = (appKey, developerUID, appName) => {
+  remove(ref(db, 'apps/' + appKey))
+    .then(() => {
+      sendMessage(developerUID, `Your app "${appName}" has been rejected due to inappropriate content.`);
+      loadPendingApps();
+    });
+}
+
+// Send message
+function sendMessage(developerUID, text){
+  push(ref(db, 'messages/' + developerUID), { text: text, timestamp: Date.now() });
+}
+
+// Auto check auth state
+onAuthStateChanged(auth, user => {
+  if(user){
+    currentUserUID = user.uid;
+    checkAdminRole();
+  }
+});
+</script>
+<style>
+body { font-family: Arial, sans-serif; margin: 20px; background: #f4f4f4; }
+h1 { color: #333; }
+input, button { display: block; margin: 10px 0; padding: 8px; width: 300px; }
+button { cursor: pointer; background: #007bff; color: white; border: none; border-radius: 4px; }
+button:hover { background: #0056b3; }
+.app-card { display: flex; background: white; padding: 10px; margin: 10px 0; border-radius: 6px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+.app-card img.icon { width: 60px; height: 60px; border-radius: 8px; margin-right: 10px; }
+.app-info { flex: 1; }
+.app-info p { margin: 4px 0; font-size: 14px; }
+</style>
+</head>
+<body>
+<h1>Nexus Admin Dashboard</h1>
+
+<div id="login-section">
+  <h3>Sign in as Admin</h3>
+  <input type="email" id="adminEmail" placeholder="Admin Email">
+  <input type="password" id="adminPassword" placeholder="Password">
+  <button onclick="manualLogin()">Login with Email</button>
+  <button onclick="googleLogin()">Login with Google</button>
+</div>
+
+<div id="admin-section" style="display:none;">
+  <button onclick="adminLogout()">Logout</button>
+  <h2>Pending Apps for Approval</h2>
+  <div id="pending-apps"></div>
+</div>
+</body>
+</html>
